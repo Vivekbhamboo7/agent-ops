@@ -37,6 +37,8 @@ function checkTuple(s, omit = '') {
 
 // A deliberately narrow config reader. Changes to schedules, scopes or rules
 // require review instead of silently accepting a different policy.
+const uvRule = 'astral-sh/setup-uv';
+const uvUpdateTypes = ['version-update:semver-major','version-update:semver-minor','version-update:semver-patch'];
 const expectedConfig = `version: 2
 updates:
   - package-ecosystem: "npm"
@@ -56,11 +58,18 @@ updates:
     directory: "/"
     schedule:
       interval: "cron"
-      cronjob: "0 1 * * *"`;
+      cronjob: "0 1 * * *"
+    # Coordinate setup-uv action changes with the exact workflow/verifier pins.
+    # Typed version-update ignores do not suppress security updates.
+    ignore:
+      - dependency-name: "astral-sh/setup-uv"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]`;
 function checkConfig(text) {
   const value = normalize(text).replace(/\n$/, '');
   assert.equal(value, expectedConfig, 'Dependabot policy changed; review required');
-  return JSON.parse(value.split('update-types: ')[1].split('\n')[0]);
+  const rules=value.split('update-types: ').slice(1).map(s=>JSON.parse(s.split('\n')[0]));
+  assert.equal(rules.length,2);
+  return {nodeTypes:rules[0],setupUv:rules[1]};
 }
 function jobLines(text, name) {
   const lines = normalize(text).split('\n');
@@ -84,21 +93,33 @@ function checkWorkflow(text) {
     else assert.equal(setupNode, firstSetupNode, 'setup-node pins and release labels must agree');
   }
   // Every existing first-party checkout and uv setup in this CI workflow must
-  // pin a stable v7 release consistently. Exact release-to-SHA provenance is
+  // pin stable releases consistently (checkout v7; setup-uv exact v10.4.2). Exact release-to-SHA provenance is
   // reviewed separately; the syntax check is not a signature verification.
-  const pinnedAction = (action, count) => {
+  const pinnedAction = (action, count, versionMajor) => {
     const prefix = '      - uses: ' + action + '@';
     const lines = normalize(text).split('\n').filter(l => l.includes('- uses: ' + action + '@'));
     assert.equal(lines.length, count, action + ' step count');
     for (const line of lines) {
       assert.ok(line.startsWith(prefix), action + ' pin line shape');
-      assert.match(line.slice(prefix.length), /^[a-f0-9]{40} # v7\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/, action + ' requires full stable release pin');
+      assert.match(line.slice(prefix.length), new RegExp('^[a-f0-9]{40} # v'+versionMajor+'\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)$'), action + ' requires full stable release pin');
       assert.equal(line, lines[0], action + ' pins and release labels must agree');
     }
     return lines[0];
   };
-  const checkout = pinnedAction('actions/checkout', 4);
-  const setupUv = pinnedAction('astral-sh/setup-uv', 2);
+  const checkout = pinnedAction('actions/checkout', 4, 7);
+  const setupUv = pinnedAction(uvRule, 2, 10);
+  assert.equal(setupUv, '      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2', 'setup-uv exact reviewed release pin');
+  // Both jobs must preserve the complete exact installer input and ordered
+  // pre-sync gate, independently of the Node-only database job assertion.
+  for (const [job,checksum] of [['client','${{ matrix.uv_checksum }}'],['api-database','5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9']]) {
+    const lines=jobLines(text,job),i=lines.indexOf(setupUv);
+    assert.ok(i>0,'setup-uv expected job scope');
+    assert.deepEqual(lines.slice(i+1,i+10),['        with:', "          python-version: '3.12'", "          version: '0.14.0'",
+      '          checksum: '+checksum, "          enable-cache: 'false'", "          require-checksums: 'true'",
+      "          download-from-astral-mirror: 'false'", '      - run: python -B verification/build-toolchain/check.py --uv-binary',
+      '      - run: uv sync --locked --no-cache --require-build-hashes']);
+    assert.equal(lines[i+10], '      - run: uv run --locked --no-sync python -B verification/build-toolchain/check.py');
+  }
   for (const [job, os, tail] of [
     ['api-database', 'ubuntu-latest', [
       "      - name: Bind the assigned PostgreSQL test port",
@@ -112,9 +133,10 @@ function checkWorkflow(text) {
       "            exit 1",
       "          fi",
       "          printf 'DATABASE_URL=postgresql://agentops:local-test-only@127.0.0.1:%s/agentops_test\\n' \"$POSTGRES_HOST_PORT\" >> \"$GITHUB_ENV\"",
-      '      - uses: astral-sh/setup-uv@v7', '        with:', "          python-version: '3.12'",
+      '      - uses: astral-sh/setup-uv@v10', '        with:', "          python-version: '3.12'",
       "          version: '0.14.0'", '          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9',
-      "          enable-cache: 'false'", '      - run: python -B verification/build-toolchain/check.py --uv-binary',
+      "          enable-cache: 'false'", "          require-checksums: 'true'", "          download-from-astral-mirror: 'false'",
+      '      - run: python -B verification/build-toolchain/check.py --uv-binary',
       '      - run: uv sync --locked --no-cache --require-build-hashes',
       '      - run: uv run --locked --no-sync python -B verification/build-toolchain/check.py',
       '      - run: npm ci', '      - run: npm run verify:node-types',
@@ -132,7 +154,7 @@ function checkWorkflow(text) {
     const steps = lines.slice(i + 1);
     assert.equal(steps[0], checkout, 'checkout step must use reviewed consistent pin');
     assert.equal(steps[1], firstSetupNode, 'setup-node step must retain the verified pin');
-    assert.deepEqual(steps.slice(2).map(l => l === setupUv ? '      - uses: astral-sh/setup-uv@v7' : l),
+    assert.deepEqual(steps.slice(2).map(l => l === setupUv ? '      - uses: astral-sh/setup-uv@v10' : l),
       ['        with:', "          node-version: '22'", '          cache: npm', ...tail]);
   }
 }
@@ -245,6 +267,25 @@ function policyModel(rules) {
   for (const m of mutants) assert.throws(() => verify(m), assert.AssertionError);
   return [states.length,mutants.length];
 }
+function setupUvPolicyModel(rules) {
+  assert.deepEqual(rules,uvUpdateTypes);
+  const states=[];
+  for(const eco of ['npm','uv','github-actions'])
+    for(const pkg of [uvRule,'actions/checkout','actions/setup-node',name,'astral-sh/setup-uv-extra'])
+      for(const security of [false,true])for(const level of ['patch','minor','major'])
+        states.push({eco,pkg,security,level});
+  const eligible=s=>s.security||s.eco!=='github-actions'||s.pkg!==uvRule||!rules.includes('version-update:semver-'+s.level);
+  // Independent literal policy: the only newly excluded population is
+  // routine version updates of this action in its own ecosystem.
+  const oracle=s=>!(s.eco==='github-actions'&&s.pkg==='astral-sh/setup-uv'&&!s.security);
+  const verify=f=>states.forEach(s=>assert.equal(f(s),oracle(s),JSON.stringify(s)));
+  verify(eligible);
+  const mutants=[()=>true,s=>s.eco!=='github-actions'||s.pkg!==uvRule,
+    s=>s.security||s.pkg!==uvRule,s=>s.security||s.eco!=='github-actions',
+    s=>eligible(s)||s.level==='patch'];
+  for(const mutant of mutants)assert.throws(()=>verify(mutant),assert.AssertionError);
+  return [states.length,mutants.length];
+}
 function setupNodePinModel(workflow) {
   const liveRefs = ['api-database', 'node-windows'].map(job => {
     const lines = jobLines(workflow, job);
@@ -315,7 +356,14 @@ function otherActionPinModel(workflow) {
     const synthetic = 'a'.repeat(40);
     // Pre-labeled symbolic identities: three valid equal identities, three invalid
     // reference shapes. The oracle is equality of labels, not the pin regex.
-    const cases = [
+    const cases = action===uvRule ? [
+      [live,'live'],
+      [prefix + synthetic + ' # v10.99.1',null],
+      [live.replace('# v10.4.2','# v10.4.3'),null],
+      [prefix + 'v10',null],
+      [prefix + '37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0',null],
+      [prefix + synthetic + ' # v10.99.1-rc.1',null],
+    ] : [
       [live, 'live'],
       [prefix + synthetic + ' # v7.99.1','stable'],
       [prefix + synthetic + ' # v7.99.2','relabeled'],
@@ -346,7 +394,7 @@ function otherActionPinModel(workflow) {
       rejected++;
     }
   }
-  assert.deepEqual([accepted,rejected],[18,3984],'other-action non-vacuity counts');
+  assert.deepEqual([accepted,rejected],[12,3990],'other-action non-vacuity counts');
   return [accepted,rejected];
 }
 function regressions(data) {
@@ -367,6 +415,16 @@ function regressions(data) {
     d => { d.config = d.config.replace(majorRule,'version-update:semver-patch'); },
     d => { d.config = d.config.replace('update-types:', 'versions:'); },
     d => { d.config = d.config.replace('    ignore:', '    open-pull-requests-limit: 0\n    ignore:'); },
+    d => { d.config = d.config.replace('"astral-sh/setup-uv"','"astral-sh/*"'); },
+    d => { d.config = d.config.replace(', "version-update:semver-patch"',''); },
+    d => { d.config = d.config.replace('update-types: ["version-update:semver-major",','versions: ["version-update:semver-major",'); },
+    d => { d.config = d.config.replace('dependency-name: "astral-sh/setup-uv"','dependency-name: "actions/checkout"'); },
+    d => { d.workflow = d.workflow.replace("          require-checksums: 'true'\n",''); },
+    d => { d.workflow = d.workflow.replace("require-checksums: 'true'","require-checksums: 'false'"); },
+    d => { d.workflow = d.workflow.replace("download-from-astral-mirror: 'false'","download-from-astral-mirror: 'true'"); },
+    d => { d.workflow = d.workflow.replace("          download-from-astral-mirror: 'false'\n",''); },
+    d => { d.workflow = d.workflow.replace("${{ matrix.uv_checksum }}","0".repeat(64)); },
+    d => { d.workflow = d.workflow.replace('36300bab3f61b84e19f32b6bd26b7897f3c7e951','a'.repeat(40)); },
     d => { d.workflow = d.workflow.replace("node-version: '22'", "node-version: '26'"); },
     d => { d.workflow = d.workflow.replace('      - run: npm run verify:node-types\n',''); },
     d => { d.workflow = d.workflow.replace('      - run: npm ci','      - run: npm install'); },
@@ -404,7 +462,8 @@ const data = {manifest:JSON.parse(read('package.json')),lock:JSON.parse(read('pa
   config:read('.github/dependabot.yml'),workflow:read('.github/workflows/ci.yml')};
 const version = validate(data,args.length ? installedEvidence() : undefined);
 const [tuples,tupleMutants] = tupleModel();
-const [policies,policyMutants] = policyModel(checkConfig(data.config));
+const [policies,policyMutants] = policyModel(checkConfig(data.config).nodeTypes);
+const [uvPolicies,uvPolicyMutants] = setupUvPolicyModel(checkConfig(data.config).setupUv);
 const [pinsAccepted, pinsRejected] = setupNodePinModel(data.workflow);
 const [otherPinsAccepted, otherPinsRejected] = otherActionPinModel(data.workflow);
-console.log(`Node types ${version}: ${tuples} tuple states, ${tupleMutants} weakened-invariant mutants; ${policies} policy states, ${policyMutants} policy mutants; ${regressions(data)} input controls rejected (LF, CRLF, mixed); ${pinsAccepted} setup-node pin pairs accepted and ${pinsRejected} rejected; ${otherPinsAccepted} other-action pin cases accepted and ${otherPinsRejected} rejected. ${args.length ? 'Installed evidence checked.' : 'Static metadata only.'}`);
+console.log(`Node types ${version}: ${tuples} tuple states, ${tupleMutants} weakened-invariant mutants; ${policies} policy states, ${policyMutants} policy mutants; ${uvPolicies} setup-uv policy states, ${uvPolicyMutants} setup-uv policy mutants; ${regressions(data)} input controls rejected (LF, CRLF, mixed); ${pinsAccepted} setup-node pin pairs accepted and ${pinsRejected} rejected; ${otherPinsAccepted} other-action pin cases accepted and ${otherPinsRejected} rejected. ${args.length ? 'Installed evidence checked.' : 'Static metadata only.'}`);

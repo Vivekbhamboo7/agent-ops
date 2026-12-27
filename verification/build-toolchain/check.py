@@ -2,6 +2,7 @@
 import argparse
 import copy
 import hashlib
+import itertools
 import pathlib
 import platform
 import shutil
@@ -10,7 +11,7 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 UV_VERSION = "0.14.0"
-UV_ACTION = "astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78"
+UV_ACTION = "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"
 ARCHIVES = {
     "windows-latest": "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
     "ubuntu-latest": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
@@ -80,7 +81,7 @@ def validate(project, lock, workflow):
         steps = jobs[name]["steps"]
         step = steps[i]
         expected_checksum = "${{ matrix.uv_checksum }}" if name == "client" else ARCHIVES["ubuntu-latest"]
-        require(step == {"uses":UV_ACTION,"with":{"python-version":"3.12","version":UV_VERSION,"checksum":expected_checksum,"enable-cache":"false"}}, "setup uv exact")
+        require(step == {"uses":UV_ACTION,"with":{"python-version":"3.12","version":UV_VERSION,"checksum":expected_checksum,"enable-cache":"false","require-checksums":"true","download-from-astral-mirror":"false"}}, "setup uv exact")
         require(steps[i+1:i+4] == [{"run":BINARY_CHECK},{"run":SYNC},{"run":POLICY_CHECK}], "ordered gate")
         # Ensure another sync, alternate uv invocation or conditional skip cannot precede admission.
         pre = steps[:i]
@@ -137,6 +138,41 @@ def model(project,lock,workflow):
     require((accepted,rejected)==(1,4095),"non-vacuity")
     return accepted,rejected
 
+def action_model(project,lock,workflow):
+    # Separate bounded action migration oracle. The historical 4,096 worlds
+    # above retain their exact original denominator. Label each class before
+    # invoking the implementation; exact approved action and explicit input
+    # values are independently specified, not read from UV_ACTION/ARCHIVES.
+    refs=[("astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951",True),
+          ("astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78",False),
+          ("astral-sh/setup-uv@v10.4.2",False),("astral-sh/setup-uv@"+"a"*40,False)]
+    accepted=rejected=0
+    for name,exact_checksum in [("client","${{ matrix.uv_checksum }}"),
+            ("api-database","5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9")]:
+        for ref,required,mirror,checksum,cache,order in itertools.product(refs,
+                [("true",True),("false",False),(None,False)],
+                [("false",True),("true",False),(None,False)],
+                [(exact_checksum,True),("0"*64,False),(None,False)],
+                [("false",True),("true",False),(None,False)],
+                [(True,True),(False,False)]):
+            w=copy.deepcopy(workflow)
+            steps=w["jobs"][name]["steps"]
+            i=next(i for i,s in enumerate(steps) if s.get("uses","").startswith("astral-sh/setup-uv@"))
+            steps[i]["uses"]=ref[0]
+            for key,(value,_) in zip(("require-checksums","download-from-astral-mirror","checksum","enable-cache"),
+                                     (required,mirror,checksum,cache)):
+                if value is None:steps[i]["with"].pop(key)
+                else:steps[i]["with"][key]=value
+            if not order[0]:steps.pop(i+1)
+            expected=all(x[1] for x in (ref,required,mirror,checksum,cache,order))
+            try:validate(project,lock,w);actual=True
+            except ValueError:actual=False
+            require(actual==expected,"setup-uv migration model mismatch")
+            if actual:accepted+=1
+            else:rejected+=1
+    require((accepted,rejected)==(2,1294),"setup-uv model non-vacuity")
+    return accepted,rejected
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--uv-binary",action="store_true")
@@ -152,6 +188,8 @@ def main():
     validate(project,lock,workflow)
     a,b=model(project,lock,workflow)
     print(f"Build toolchain gate: {a} known-valid, {b} invalid combinations refused; seven exact build pins.")
+    c,d=action_model(project,lock,workflow)
+    print(f"Setup-uv migration gate: {c} known-valid, {d} invalid action/input/order combinations refused.")
 if __name__ == "__main__":
     main()
 

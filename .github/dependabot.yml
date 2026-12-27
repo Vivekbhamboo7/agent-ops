@@ -18,3 +18,8 @@ updates:
     schedule:
       interval: "cron"
       cronjob: "0 1 * * *"
+    # Coordinate setup-uv action changes with the exact workflow/verifier pins.
+    # Typed version-update ignores do not suppress security updates.
+    ignore:
+      - dependency-name: "astral-sh/setup-uv"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
