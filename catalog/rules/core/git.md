@@ -71,13 +71,19 @@ was present.
 Use authorized existing label definitions and attach only the missing exact
 labels. Creating missing definitions requires explicit authorization; do not
 create case variants or alter existing definitions/settings without approval.
-If definitions, write permissions, or a complete/current label observation
-are missing, report attribution incomplete (HOLD for merge readiness under
-this rule, unless a named applicable exception is explicitly approved and
-recorded). A partial/ambiguous write is not success. Re-read the actual PR
-labels after an authorized action; only a complete exact set counts as
-present. Do not relax the independent review, CI, signing, merge, or deploy
-gate. This rule grants no new write permission or automated action.
+A complete/current observation of the exact PR and its expected labels
+(including required unknown values, without conflicts) is necessary to
+report label presence. If it already shows the complete exact set, no
+write permission or separate label-definition inventory is needed: no
+mutation is required. If a missing label requires a write and its exact
+definition or write permission is unavailable, or the complete/current PR
+label observation cannot be established, report attribution incomplete
+(HOLD for merge readiness under this rule, unless a named applicable
+exception is explicitly approved and recorded). A partial/ambiguous write
+is not success. Re-read the actual PR labels after an authorized action;
+only a complete exact set counts as present. Do not relax the independent
+review, CI, signing, merge, or deploy gate. This rule grants no new write
+permission or automated action.
 
 The [offline attribution decision checks](../../../verification/pr-attribution/README.md)
 exercise the bounded contract without GitHub requests or live label writes.
