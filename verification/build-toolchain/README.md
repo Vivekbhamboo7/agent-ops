@@ -71,3 +71,118 @@ Official sources: https://github.com/astral-sh/uv/releases/tag/0.14.0 ;
 https://docs.astral.sh/uv/concepts/projects/build/ ;
 https://github.com/astral-sh/setup-uv/blob/37802adc94f370d6bfd71619e3f0bf239e1f3b78/src/download/checksum/checksum.ts .
 
+
+## Agent Ops #150: coordinated setup-uv action migration
+
+**Risk L3 (CI supply-chain and verification integrity).** Exact reviewed
+main `fcc908342d7ab07d09d3002bbe8b17e6ffc19cc5`; initial Dependabot HEAD
+`c539dbb7c75e7f84bca1a9cafd6aa39a2004639a` changed just the two action
+references, leaving exact workflow-policy verifiers on v7. The coordinated
+candidate accepts the immutable upstream setup-uv **v10.4.2** commit
+`36300bab3f61b84e19f32b6bd26b7897f3c7e951` in both existing client/API jobs.
+The [immutable upstream release](https://github.com/astral-sh/setup-uv/releases/tag/v10.4.2)
+shows the verified signature and documents that the mirror setting now
+controls the version manifest as well as archive downloads. The exact
+[action definition](https://github.com/astral-sh/setup-uv/blob/36300bab3f61b84e19f32b6bd26b7897f3c7e951/action.yml)
+(blob `eef430634efe96b68da07aa39f720dac465bb8c1`) defines the reviewed
+inputs. The exact
+[input source](https://github.com/astral-sh/setup-uv/blob/36300bab3f61b84e19f32b6bd26b7897f3c7e951/src/utils/inputs.ts)
+(blob `02cadba3d482eaa7330ba1df8683a8f6e0690bdc`),
+[installer](https://github.com/astral-sh/setup-uv/blob/36300bab3f61b84e19f32b6bd26b7897f3c7e951/src/setup-uv.ts)
+(blob `e441537fea7d5c64d568583ba63efd500a397d77`),
+[download selection](https://github.com/astral-sh/setup-uv/blob/36300bab3f61b84e19f32b6bd26b7897f3c7e951/src/download/download-version.ts)
+(blob `7cc5dda2f69b569db7f2433f3e421fa5233fdb0a`) and
+[checksum validation](https://github.com/astral-sh/setup-uv/blob/36300bab3f61b84e19f32b6bd26b7897f3c7e951/src/download/checksum/checksum.ts)
+(blob `fdfad7fcc8c4b385150d7979ccf9ccf5a0d2389b`)
+were inspected without executing the action. Explicit
+`download-from-astral-mirror: 'false'` selects the GitHub manifest/source
+rather than the new mirror default; `require-checksums: 'true'` plus
+the existing explicit archive checksum requires a concrete digest,
+and `enable-cache: 'false'` retains the no-cache setting. Upstream's
+checksum-qualified tool-cache behavior does not replace the independent
+pre-sync executable digest gate. No assertion is made that the installer
+or its transitive runtime has been independently rebuilt.
+
+Python 3.12, uv 0.14.0, both archive and executable hashes, seven exact
+wheel constraints and hashes, project/lock bytes, matrix and job check
+names, pre-sync binary check, sync/hash flags, later no-sync commands,
+dynamic PostgreSQL service port, immutable checkout/setup-node v7 pins,
+all five existing CI check instances and all other workflows remain
+unchanged. The new exact projection is against the current main blobs
+`b9aa61a43ea32b1ed662ad98cc08d1442a3ca4c6` (CI) and
+`f9f99272382916e4bc95f8149fed12cd0ea447cd` (Dependabot), not a claim
+that #122 or #132 historical projections are current. Run historical
+`check_action_pin_projection.py` / `check_projection.py` only at
+their original reviewed revisions; both files and old receipts stay
+byte-identical.
+
+Dependabot now has one narrowly typed ignore for **routine version
+updates** of `astral-sh/setup-uv` in the `github-actions` ecosystem
+only: semantic major/minor/patch version-update types, no wildcard,
+`versions` constraint, target-branch, schedule, PR-limit or other
+ecosystem change. The existing npm @types/node rule is preserved.
+[GitHub configuration reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#ignore)
+defines the allowed typed rules, and the published upstream
+[ignore_condition.rb](https://github.com/dependabot/dependabot-core/blob/b6ba589ca30383994116ac28643e89a5012f81f6/common/lib/dependabot/config/ignore_condition.rb)
+(blob `a56c4f35b12484b14e582da1896d6605123ebda7`) returns only its
+explicit version ranges for security-only updates; omitted ranges
+default to empty. Thus the new version-type ignore does not add a
+security-only denial. It is not a claim about future hosted Dependabot
+internals or whether security updates are enabled. Security alerts and
+security update PRs must still be evaluated promptly. Coordinate future
+routine action upgrades manually: review the immutable release mapping,
+input/default semantics and any affected exact verifier, preserve or
+separately review the independent uv binary/lock/build constraints, and
+require fresh scoped CI and review. Never suppress security updates.
+
+Reproduction: from the full candidate checkout with available PyYAML,
+save exact main Git blobs as binary files (for Windows, avoid rewriting
+encoding/line endings in shell redirection), then run:
+
+```sh
+git show fcc908342d7ab07d09d3002bbe8b17e6ffc19cc5:.github/workflows/ci.yml > /tmp/uv150-base-ci.yml
+git show fcc908342d7ab07d09d3002bbe8b17e6ffc19cc5:.github/dependabot.yml > /tmp/uv150-base-dependabot.yml
+python -B verification/build-toolchain/check_setup_uv_projection.py --base-workflow /tmp/uv150-base-ci.yml --base-dependabot /tmp/uv150-base-dependabot.yml
+python -B -O verification/build-toolchain/check_setup_uv_projection.py --base-workflow /tmp/uv150-base-ci.yml --base-dependabot /tmp/uv150-base-dependabot.yml
+python -B verification/build-toolchain/check.py
+python -B -O verification/build-toolchain/check.py
+node verification/node-types/check.mjs
+```
+
+The complete workflow and Dependabot byte and parsed projections are
+independent of the live verifier, with 24 LF/CRLF input negatives and
+five actual guard-weakening mutants killed (required-checksum flag, mirror
+flag, explicit checksum, no-cache, immutable action identity). The original
+4,096 Python model worlds remain 1 accept / 4,095 reject. The separate
+1,296 migration state matrix indexes 648 labeled tuples by each of the
+two setup jobs. One all-valid tuple per job (2 location-labeled accept
+witnesses, one identical correct complete workflow) has the exact new
+SHA, required checksums true, mirror false, original matching archive
+checksum, cache false, and ordered pre-sync check. All other 1,294
+wrong/old/mutable identities, missing/incorrect inputs, and missing
+pre-sync checks are rejected. No old v7 or arbitrary v10 action is
+accepted. The Node verifier independently requires the exact new SHA
+and stable v10.4.2 label, exact installer input/ordered chains in both
+jobs, and preserves checkout/setup-node v7. The Node bounded results
+are 12,960 tuple worlds / 7 mutants, 96 original npm policy worlds /
+5 mutants, 90 new typed-ignore policy worlds / 5 mutants (all security
+classes unaffected by the new rule), 102 LF/CRLF/mixed input negatives,
+12/960 setup-node acceptance/rejection pairs, 12/3,990 other-action
+acceptance/rejection cases (4,002 original denominator; only the exact
+new setup-uv identity is accepted, checkout syntax remains unchanged).
+The assertion using original uv 0.14.0 binary and wheel hashes is
+unchanged; earlier build replay evidence applies to those pinned inputs,
+not hosted setup-uv v10 execution. No new action execution, wheel or
+binary download, live scanner/advisory, production or deploy occurred.
+Fresh ordinary Linux/Windows CI (including the existing synthetic
+OSV image fixture because the workflow changed), actual installation,
+and independent exact-head review remain pending. No overall security
+PASS is implied.
+
+Cloud scratch receipt: Python 3.12.16 / PyYAML 6.0.3 normal and
+optimized runs produced identical results for the current model and
+projection. Node 24.24.0 static checker passed with actual LF workflow and
+Dependabot files and with an isolated copy of both files encoded physically
+as CRLF; the checker also exercises LF/CRLF/mixed controls internally.
+This is not installed Node 22 evidence or native Windows execution;
+fresh native/static and hosted installed checks remain separately scoped.

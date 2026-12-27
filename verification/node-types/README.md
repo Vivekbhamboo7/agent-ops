@@ -164,3 +164,16 @@ benchmark. Keep that check exact: `python3 verification/dashboard-load/check-ci-
 now also tests rejection of the retired commit, a mutable tag, Node 24, and
 enabled package-manager caching. It still checks the existing runner and
 workload restrictions unchanged.
+
+## Agent Ops #150 coordination
+
+The setup-uv verifier now admits only the reviewed immutable v10.4.2
+commit and explicit existing checksums/no-cache plus required-checksum
+and no-mirror flags in both setup jobs. Checkout and setup-node v7 syntax
+and Node 22/type/importer rules are unchanged. The exact root Dependabot
+policy adds only the three routine version-update levels for
+`astral-sh/setup-uv`; security-only updates are not excluded by this
+typed rule. The original #122 historical action pin projection remains
+unchanged. Current exact-base projection and bounded model/negative
+denominators are recorded in
+[the #150 build-toolchain evidence](../build-toolchain/README.md#agent-ops-150-coordinated-setup-uv-action-migration).
