@@ -1,0 +1,166 @@
+# Contributing to agent-ops
+
+## Synthetic-data-first quickstart
+
+You can make a first contribution without an existing agent installation,
+real telemetry, cloud credentials, provider billing, or production data.
+Start with synthetic fixtures, run the smallest check that covers your
+change, and say plainly which checks you did not run. AI tools are optional
+for human contributors; nothing in this guide requires one.
+
+The pipeline you are exercising is:
+
+```text
+Python capture -> durable SQLite/spool outbox -> leased HTTP delivery
+-> TypeScript API -> PostgreSQL -> versioned decimal cost evaluation
+-> CLI JSON/CSV report
+```
+
+SQLite is only the local outbox. Centralized reports aggregate PostgreSQL
+data. A synthetic run proves the local contract between those stages; it is
+not evidence of real provider billing, native-client compatibility, or a
+production deployment. See [compatibility](docs/compatibility.md) and
+[test evidence and limitations](docs/validation.md).
+
+Before changing behavior, read the [repository instructions](AGENTS.md),
+the [coding rule](catalog/rules/core/coding.md), the
+[security rule](catalog/rules/core/security.md), and the
+[verification policy](catalog/rules/core/verification.md). Python and
+TypeScript changes also follow the
+[Python stack rule](catalog/rules/stacks/python.md) and
+[TypeScript stack rule](catalog/rules/stacks/typescript.md) respectively.
+For branch, commit, and pull-request rules, see the
+[Git rule](catalog/rules/core/git.md) — in particular, never force-push.
+
+## Safe defaults: what never to bring
+
+- Do not use real telemetry, prompts, responses, session or device IDs,
+  personal paths, credentials, or billing records in a fixture, test,
+  screenshot, issue, or pull request. See
+  [security and privacy](docs/security.md).
+- Do not copy production configuration into a contribution, create secrets,
+  install agent hooks or scheduler tasks, collect telemetry, or point a
+  test at a production, cloud, or otherwise valued database. The separately
+  documented production setup is out of scope for this quickstart.
+- Do not change CI, scanner, or reviewer settings, or edit the shared
+  rules in `catalog/rules/` or historical receipts in `verification/`,
+  as part of an unrelated contribution.
+- Keep unknown usage and prices unknown. Never invent a value, or turn a
+  missing value into zero, to make a fixture or report look complete.
+
+Synthetic fixtures must be identifiable as synthetic outside the production
+envelope — for example, `tests/fixtures/event.json` is a synthetic canonical
+envelope wrapped with `synthetic=true` metadata, and the examples under
+`docs/examples/` are labelled synthetic. When you add a fixture, use
+invented identities, timestamps, usage, and prices, mark it the same way,
+and isolate user configuration and client state (for example with a
+throwaway `AGENTOPS_DATA_DIR`) so a test can never read your real setup.
+
+## Prerequisites
+
+| You want to run | You need |
+| --- | --- |
+| Documentation-only change | A text editor; no install, database, or account |
+| Python unit/fixture checks | Python 3.12+ and uv |
+| TypeScript unit/fixture checks | Node 22.12+ and npm |
+| Database integration or end-to-end checks | All of the above, plus Docker for local PostgreSQL |
+
+Docker, a local API server, a registered test client, and the dashboard are
+optional local components, not prerequisites for a first contribution.
+
+## Choose the smallest sufficient check
+
+Commands below are the ones already documented in the
+[README](README.md). They are shown in PowerShell form; on POSIX shells,
+replace the environment assignments with `export` equivalents.
+
+### 1. Documentation only
+
+Check that every relative link and path you touched resolves, and that any
+command you quote still matches the README. No dependency install or
+database is needed, and a documentation check says nothing about runtime
+behavior.
+
+### 2. Python unit and fixture checks (no database)
+
+```powershell
+uv sync --locked
+uv run ruff check src tests
+uv run mypy
+uv run pytest -m 'not e2e'
+```
+
+This covers Python capture, the SQLite outbox, and fixture/contract checks
+without PostgreSQL. It does not prove delivery into PostgreSQL or report
+aggregation.
+
+### 3. TypeScript unit and fixture checks (database may be skipped)
+
+```powershell
+npm ci
+npm test
+npm run build
+```
+
+> **A skipped database check is not a passed database check.** `npm test`
+> skips its database tests when `DATABASE_URL`/`ENVIRONMENT` are absent.
+> If you ran it that way, report the database tests as **skipped / not
+> run**, never as full acceptance. Only step 4 exercises PostgreSQL.
+
+### 4. Database integration and end-to-end checks (synthetic, test-only)
+
+Only use a dedicated local database whose name ends in `_test`. The
+end-to-end run resets that database, so never point it at valued,
+production, or cloud data. The values below are the README's local
+test-only values, not credentials to reuse anywhere else:
+
+```powershell
+docker compose -f deploy/compose.yaml up -d --wait
+$env:ENVIRONMENT = 'test'
+$env:DATABASE_URL = 'postgresql://agentops:local-test-only@127.0.0.1:55432/agentops_test'
+npm run db:migrate:local
+npm test
+npm run test:e2e
+```
+
+With `ENVIRONMENT=test` and that `DATABASE_URL` set, `npm test` includes
+the PostgreSQL database tests instead of skipping them. `npm run test:e2e`
+seeds explicitly synthetic events and prices, runs a loopback HTTP server,
+invokes the Python capture and CLI as subprocesses, and tests lost-ACK
+replay across the SQLite outbox, API, and PostgreSQL. Those fixtures are
+not usage from your machine and are not evidence of real provider billing.
+
+## Optional: synthetic dashboard demo
+
+```powershell
+uv run agentops dashboard
+```
+
+The default dashboard uses synthetic reports and needs no keyring, API, or
+database. Do not add `--live` for a first contribution; that reads real
+reports and is never needed to validate a synthetic change. See the
+[local dashboard guide](docs/dashboard.md).
+
+Running the local API separately or registering a throwaway test client is
+likewise optional and documented in the [README](README.md). It is not
+required for any check above, and test-only registry values from the README
+must never be used on a public endpoint.
+
+## Report your evidence honestly
+
+In your pull request, following the
+[verification policy](catalog/rules/core/verification.md), record:
+
+- the exact commit you tested and the scope of the change;
+- each command you ran, its result, and pass/fail/skip counts where the
+  tool reports them;
+- every relevant check you did **not** run — especially skipped database
+  or end-to-end tests — with the reason, labelled not run rather than
+  passed;
+- which fixtures you used and confirmation that they are synthetic; and
+- the limits of the evidence: synthetic results do not establish real
+  usage, provider billing, native compatibility, scheduler or live-retry
+  behavior, or production readiness.
+
+Keep the change within its requested scope, preserve unrelated work in the
+checkout, and stage only the files you reviewed.
