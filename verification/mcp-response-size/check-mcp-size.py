@@ -7,15 +7,42 @@ MAX = (1 << 53) - 1
 def project(kind, value):
     if kind not in (K, S): return ("unsupported", "invalid", None)
     if value is None: return (kind, "unknown", None)
-    if type(value) is not int or not 0 <= value <= MAX: return (kind, "invalid", None)
-    return (kind, "known", value)
+    if type(value) is int:
+        integral = value
+    elif type(value) is float and math.isfinite(value) and value.is_integer():
+        integral = int(value)
+    else:
+        return (kind, "invalid", None)
+    if not 0 <= integral <= MAX: return (kind, "invalid", None)
+    return (kind, "known", integral)
 values = [(None,"unknown"),(0,"known"),(1,"known"),(16,"known"),(MAX,"known"),(-1,"invalid"),(1.5,"invalid"),(True,"invalid"),("1","invalid"),(MAX+1,"invalid"),(float("nan"),"invalid"),(float("inf"),"invalid"),({},"invalid"),([],"invalid")]
 worlds = []
 for k in (K,S,"unverified"):
     for v, state in values:
         oracle = ("unsupported","invalid",None) if k=="unverified" else (k,state,v if state=="known" else None)
         worlds.append((k,v,oracle))
-assert all(project(k,v)==e for k,v,e in worlds)
+# Identical literal JSON boundary cases on both language runtimes.
+shared_json=[
+    ("1.0","known",1),("1e0","known",1),("-0.0","known",0),("0e5","known",0),
+    ("1.5","invalid",None),("1e-1","invalid",None),("9007199254740991.0","known",MAX),
+    ("9007199254740992.0","invalid",None),("-1.0","invalid",None),("true","invalid",None),
+    ("false","invalid",None),("null","unknown",None),('"1.0"',"invalid",None),("1e400","invalid",None)
+]
+for k in (K,S,"unverified"):
+    for wire,state,expected_bytes in shared_json:
+        oracle=("unsupported","invalid",None) if k=="unverified" else (k,state,expected_bytes)
+        worlds.append((k,json.loads(wire),oracle))
+def matches(result, expected):
+    return result==expected and (result[1]!="known" or type(result[2]) is int)
+assert all(matches(project(k,v),e) for k,v,e in worlds)
+# Deliberate legacy regression: float representation is rejected, despite
+# mathematically integral post-parse value. Literal case must detect it.
+def legacy(k,v):
+    if type(v) is float: return (k,"invalid",None)
+    return project(k,v)
+assert not matches(legacy(K,json.loads("1.0")),(K,"known",1))
+assert not matches((K,"known",1.0),(K,"known",1))
+assert not matches((K,"known",-0.0),(K,"known",0))
 def agg(rows):
     result=[]
     for k in (K,S):
@@ -32,4 +59,4 @@ assert all(len(s.encode("utf-8"))==n for s,n in known)
 try: "\ud800".encode("utf-8")
 except UnicodeEncodeError: pass
 else: raise AssertionError("lone surrogate not refused")
-print(json.dumps({"synthetic_scalar_worlds":len(worlds),"exact_mismatches":0,"known":sum(e[1]=="known" for _,_,e in worlds),"aggregate_batches":len(samples),"utf8_literal_cases":len(known),"lone_surrogate_refused":True,"actual_provider_calls":0,"filesystem_writes":0}))
+print(json.dumps({"synthetic_scalar_worlds":len(worlds),"shared_json_worlds":len(shared_json)*3,"legacy_representation_control":True,"canonical_integer_controls":2,"exact_mismatches":0,"known":sum(e[1]=="known" for _,_,e in worlds),"aggregate_batches":len(samples),"utf8_literal_cases":len(known),"lone_surrogate_refused":True,"actual_provider_calls":0,"filesystem_writes":0}))
