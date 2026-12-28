@@ -27,9 +27,9 @@ def test_claude_batch_pricing_verification():
         assert receipt["status"] == "PASS"
         assert receipt["positive_worlds"] == 8192
         assert receipt["negative_controls"] == 29
-        assert receipt["batch_controls"] == 12
+        assert receipt["batch_controls"] == 27
         assert receipt["false_accepts"] == receipt["false_rejects_or_value_mismatches"] == 0
-        assert len(receipt["modeled_mutant_detections"]) == 8
+        assert len(receipt["modeled_mutant_detections"]) == 10
         assert all(receipt["modeled_mutant_detections"].values())
         results.append(receipt)
     assert results[0] == results[1]

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import platform
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -121,6 +122,10 @@ def estimate(e, mutant="none"):
         ):
             return ("unknown", None)
         if e.get("final_status") in ("errored", "canceled", "expired"):
+            # Terminal nonbillable receipts need no usage; malformed reported
+            # usage still must not pass receipt validation.
+            if e.get("usage") is not None and normalize(e["usage"], mutant) is None:
+                return ("unknown", None)
             return ("not_billable", None)
         if e.get("final_status") != "succeeded":
             return ("unknown", None)
@@ -190,6 +195,34 @@ def oracle_amount(key, n):
     return Decimal(sum(c * t * 1000 for c, t in zip(ORACLE[key], n, strict=True))) / Decimal(10**12)
 
 
+def canonical_receipt(value):
+    """Type-tagged synthetic receipt identity, independent of mapping order."""
+    kind = type(value)
+    if value is None:
+        return ("null",)
+    if kind is bool:
+        return ("bool", value)
+    if kind is int:
+        return ("int", value)
+    if kind is float:
+        if not math.isfinite(value):
+            raise ValueError("nonfinite receipt metadata")
+        return ("float", value.hex())
+    if kind is str:
+        return ("str", value)
+    if kind is datetime:
+        if value.utcoffset() is None:
+            raise ValueError("unbound receipt time")
+        return ("datetime_utc", value.astimezone(UTC).isoformat())
+    if kind is list:
+        return ("list", tuple(canonical_receipt(item) for item in value))
+    if kind is dict:
+        if not all(type(key) is str for key in value):
+            raise ValueError("non-string receipt key")
+        return ("dict", tuple((key, canonical_receipt(value[key])) for key in sorted(value)))
+    raise ValueError("unsupported receipt value type")
+
+
 def batch_summary(records, expected_keys, ended, mutant="none"):
     # Offline replay only: identity scope from reviewed synthetic batch manifest.
     if ended is not True or not expected_keys:
@@ -203,15 +236,31 @@ def batch_summary(records, expected_keys, ended, mutant="none"):
             return ("unknown", None)
         if mutant == "drop_batch_identity":
             key = (key[0], "same", key[2])
-        groups.setdefault(key, []).append(e)
+        if mutant == "legacy_first_only":
+            # Model the prior replay behavior solely as a negative control.
+            canonical, quote = e, None
+        else:
+            quote = estimate(e)
+            if quote[0] == "unknown":
+                return ("unknown", None)
+            try:
+                canonical = canonical_receipt(e)
+            except (ValueError, TypeError, OverflowError, RecursionError):
+                return ("unknown", None)
+            if mutant == "untyped_replay":
+                canonical = e
+        groups.setdefault(key, []).append((e, canonical, quote))
     if set(groups) != set(expected_keys):
         return ("unknown", None)
     total = Decimal(0)
     charged = False
     for entries in groups.values():
-        if any(e != entries[0] for e in entries[1:]):
+        first, canonical, quote = entries[0]
+        if any(identity != canonical for _, identity, _ in entries[1:]):
             return ("unknown", None)
-        status, amt = estimate(entries[0])
+        if mutant == "legacy_first_only":
+            quote = estimate(first)
+        status, amt = quote
         if status == "unknown":
             return ("unknown", None)
         if status == "token_estimate":
@@ -235,6 +284,8 @@ def main():
             "missing_zero",
             "drop_batch_identity",
             "double_thinking",
+            "legacy_first_only",
+            "untyped_replay",
         )
     }
     for key in ORACLE:
@@ -367,6 +418,74 @@ def main():
     )
     controls += 1
     require(batch_summary([], set(), True) == ("unknown", None), "empty manifest")
+    controls += 1
+    # A one-token known-valid result independently priced by the integer oracle.
+    # Every copy must be admitted before dedup, even when Python == aliases types.
+    small = event("claude-sonnet-5-6", "batch", "global", (1, 1, 1, 1, 1))
+    small_key = {(small["workspace_id"], small["batch_id"], small["custom_id"])}
+    small_quote = (
+        "token_estimate",
+        oracle_amount(("claude-sonnet-5-6", "batch", "global"), (1, 1, 1, 1, 1)),
+    )
+    reversed_mapping = dict(reversed(list(deepcopy(small).items())))
+    for records in ([small, reversed_mapping], [reversed_mapping, small]):
+        require(batch_summary(records, small_key, True) == small_quote, "typed exact replay")
+        controls += 1
+    for alias in (True, 1.0):
+        malformed = deepcopy(small)
+        malformed["usage"]["input_tokens"] = alias
+        require(estimate(malformed) == ("unknown", None), "aliased counter is invalid")
+        for records in ([small, malformed], [malformed, small]):
+            require(
+                batch_summary(records, small_key, True) == ("unknown", None),
+                "all receipt copies validated before collapsing",
+            )
+            controls += 1
+            if batch_summary(records, small_key, True, "legacy_first_only") != ("unknown", None):
+                mutants["legacy_first_only"] += 1
+    # Individually admissible ignored metadata may still conflict as typed receipts.
+    metadata = dict(deepcopy(small), extra={"number": 1})
+    for alias in (True, 1.0):
+        other = dict(deepcopy(small), extra={"number": alias})
+        require(
+            estimate(metadata) == estimate(other) == small_quote,
+            "metadata controls admit each separate receipt",
+        )
+        for records in ([metadata, other], [other, metadata]):
+            require(
+                batch_summary(records, small_key, True) == ("unknown", None),
+                "typed receipt conflict independent of order",
+            )
+            controls += 1
+            if batch_summary(records, small_key, True, "untyped_replay") != ("unknown", None):
+                mutants["untyped_replay"] += 1
+    float_metadata = dict(deepcopy(small), extra={"number": 1.0})
+    require(
+        batch_summary([float_metadata, deepcopy(float_metadata)], small_key, True) == small_quote,
+        "finite typed metadata exact replay",
+    )
+    controls += 1
+    nonfinite = dict(deepcopy(small), extra={"number": float("nan")})
+    require(
+        batch_summary([nonfinite], small_key, True) == ("unknown", None),
+        "nonfinite receipt metadata",
+    )
+    controls += 1
+    canceled_invalid = deepcopy(c)
+    canceled_invalid["usage"]["input_tokens"] = True
+    canceled_key = {(c["workspace_id"], c["batch_id"], c["custom_id"])}
+    for records in ([c, canceled_invalid], [canceled_invalid, c]):
+        require(
+            batch_summary(records, canceled_key, True) == ("unknown", None),
+            "terminal invalid reported usage",
+        )
+        controls += 1
+    no_usage = dict(deepcopy(c), usage=None)
+    require(
+        batch_summary([no_usage, deepcopy(no_usage)], canceled_key, True)
+        == ("no_billable_results", None),
+        "nonbillable exact no-usage receipt",
+    )
     controls += 1
     require(fp == 0 and fn == 0 and all(mutants.values()), "oracle or mutation failure")
     print(

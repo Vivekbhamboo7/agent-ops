@@ -84,10 +84,19 @@ reasoning, pending result and missing IDs. Eight modeled mutants alter arithmeti
 or admission/identity choices; detection means a changed expected result
 rather than crash or skipped test. This is model-level mutation verification,
 not actual source modification or a proof of provider billing. Synthetic replay
-requires a complete manifest and workspace/batch/custom identity; terminal
-duplicates collapse, divergent receipts/missing records/incomplete manifests
-fail closed, known nonbillable cases remain separate. An all-nonbillable batch
-is not a priced zero, and a genuinely priced zero is reachable in the model.
+requires a complete manifest and workspace/batch/custom identity. Every
+receipt copy is validated before duplicate collapse; typed canonical receipt
+identity distinguishes integer, boolean and finite floating metadata values,
+preserves list order, ignores dictionary insertion order, and normalizes
+aware timestamp semantics to UTC. Unsupported/nonfinite receipt metadata,
+malformed reported usage (also on a terminal nonbillable result), divergent
+receipts and missing/incomplete manifests fail closed. A terminal nonbillable
+receipt may omit usage. Known nonbillable cases remain separate from priced
+zero; an all-nonbillable batch is not a priced zero, and a genuinely priced
+zero is reachable in the model. Both replay orders of an invalid count alias
+and a separately valid metadata type conflict are checked; exact replay in
+both orders remains accepted. The former first-copy-only equality and
+untyped equality after validation are separate modeled mutants.
 
 ## Reproduction and results
 
@@ -101,10 +110,15 @@ Native Windows Python 3.12.0 normal and optimized each exit 0, identical
 results; the pytest entrypoint function was also executed directly using
 stdlib runpy (exit 0, both subprocess modes), no new local dependency installs.
 Ruff 0.17.8 check and format check on the verifier/test passed. The
-[receipt](receipt.windows.json) binds the exact native source and observation
-bytes and records **8192 bounded worlds, 29 negative controls, 12 batch controls,
-8/8 modeled mutants detected, 0 false accepts and 0 false rejects/value
-mismatches** within the stated bounds. Ordinary hosted pytest uses the new test
+[original receipt](receipt.windows.json) is retained as historical evidence
+for the first revision. The [corrected replay receipt](receipt.windows.replay-v2.json)
+binds the new exact native source and unchanged observation bytes and records
+**8192 bounded worlds, 29 negative controls, 27 batch controls, 10/10 modeled
+mutants detected, 0 false accepts and 0 false rejects/value mismatches** within
+the stated bounds. The batch controls use small synthetic manifests (at most
+five distinct terminal results, two successful in the multi-batch witness);
+Decimal aggregation is checked only at those sizes and values, not arbitrary
+batch volumes, ledger rounding, invoices, or distributed concurrency. Ordinary hosted pytest uses the new test
 entrypoint; no workflow changes. Native Linux/full pytest/DB/build/provider/CI
 NOT RUN locally, unrelated runtime behavior preserved by exact diff.
 
