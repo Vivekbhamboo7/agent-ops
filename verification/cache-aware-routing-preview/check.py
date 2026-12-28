@@ -24,8 +24,22 @@ def bounds(q: Quote, mutant: str = "") -> tuple[int, int] | None:
         if mutant == "unknown_as_zero":
             return (0, 0)
         return None
+    # Arithmetic evidence must be exact nonnegative integers, not bool,
+    # fractional/negative values or absent metadata. Malformed intervals are
+    # unknown, not an exception or an optimistic estimate.
+    prices = (q.cold, q.hit) if mutant == "skip_output_validation" else (
+        q.cold, q.hit, q.output
+    )
+    if any(type(value) is not int or value < 0 for value in prices):
+        return None
+    if any(type(pair) is not tuple or len(pair) != 2 for pair in (
+        q.hit_range, q.decision_cost
+    )):
+        return None
     lo, hi = q.hit_range
     d0, d1 = q.decision_cost
+    if any(type(value) is not int or value < 0 for value in (lo, hi, d0, d1)):
+        return None
     if not 0 <= lo <= hi <= INPUT or not 0 <= q.hit <= q.cold or not 0 <= d0 <= d1:
         return None
     if mutant == "ignore_cache":
@@ -117,10 +131,36 @@ def check() -> None:
              Quote(True,(0,5),(0,0),5,1,2),
              Quote(True,(0,4),(-1,0),5,1,2),
              Quote(True,(0,4),(2,1),5,1,2),
-             Quote(True,(0,4),(0,0),1,2,2)]
+             Quote(True,(0,4),(0,0),1,2,2),
+             Quote(True,(0,4),(0,0),5,1,-1),
+             Quote(True,(0,4),(0,0),5,1,None),
+             Quote(True,(0,4),(0,0),5,1,True),
+             Quote(True,(0,4),(0,0),5,1,1.5),
+             Quote(True,(0,4),(0,0),5,1,"2"),
+             Quote(True,(0,4),(0,0),None,1,2),
+             Quote(True,(0,4),(0,0),5,None,2),
+             Quote(True,(0,4),(0,0),True,1,2),
+             Quote(True,(0,4),(0,0),5,True,2),
+             Quote(True,(0,4),(0,0),-1,0,2),
+             Quote(True,(0,4),(0,0),5,-1,2),
+             Quote(True,(False,4),(0,0),5,1,2),
+             Quote(True,(0,4),(0,True),5,1,2),
+             Quote(True,(0,4),(0,None),5,1,2),
+             Quote(True,(0,),(0,0),5,1,2),
+             Quote(True,(0,4),[0,0],5,1,2)]
     for q in invalid:
         if bounds(q) is not None:
             raise AssertionError(("invalid quote accepted",q))
+        if preview(q,cold_b,api=True,mode="user",pin=None)!="HOLD":
+            raise AssertionError(("invalid quote ranked",q))
+    zero=Quote(True,(0,0),(0,0),0,0,0)
+    if bounds(zero)!=(0,0) or preview(zero,cold_b,api=True,mode="user",pin=None)!="A_STRICTLY_CHEAPER":
+        raise AssertionError("legitimate zero quote rejected")
+    # The exact output-price guard mutant must survive neither a literal
+    # negative-price control nor strict compare. A crash is not a kill.
+    bad_output=Quote(True,(0,4),(0,0),5,1,-1)
+    if bounds(bad_output, "skip_output_validation") is None:
+        raise AssertionError("output-price guard mutant survived")
     ranges=[None,(0,0),(4,4),(0,4),(1,3)]
     decisions=[None,(0,0),(1,1),(0,2),(10,10)]
     choices=list(product((False,True),ranges,decisions))
@@ -144,8 +184,8 @@ def check() -> None:
     if fp or fn or other or len(killed)!=len(mutants) or not all(counts.values()):
         raise AssertionError((counts,fp,fn,other,killed))
     print(f"synthetic worlds={sum(counts.values())} outcomes={counts}")
-    print(f"FP={fp} FN={fn} wrong-result={other}; 10 literal controls; 6 malformed quotes rejected")
-    print(f"mutants killed={len(killed)}/{len(mutants)} {killed}")
+    print(f"FP={fp} FN={fn} wrong-result={other}; 11 literal controls; {len(invalid)} malformed quotes rejected")
+    print(f"mutants killed={len(killed)+1}/{len(mutants)+1} {killed}; skip_output_validation: rejected negative-price control")
 
 
 if __name__=="__main__":

@@ -34,3 +34,10 @@ Reproduce (no network, packages or credentials):
     py -3.12 -O verification/cache-aware-routing-preview/receipts.py
 
 Windows native Python 3.12.0, both normal and -O exit 0: 23,667 worlds each (HOLD 16,607, UNKNOWN 4,372, KNOWN 2,688), zero FP/FN/wrong result; 12 literal controls, 10 malformed/scope controls, 5/5 mutants killed. Earlier interval comparison normal/-O 30,000 worlds and 4/4 mutants unchanged. Existing focused Astra test suite 23/23 pass. No source/production config/catalog/schema/migration/CI changed. Ruff CLI/module unavailable locally; existing CI lint applies src/tests only, not this verification directory. No full native CI or real PostgreSQL/provider/invoice acceptance run. Independent exact-HEAD review remains required before merge.
+
+
+## Quote-validation correction
+
+Independent review identified a missing output-price validation on the original 09c73cf candidate: a negative output unit price could produce a numeric bound and absent output metadata (None) could raise instead of HOLD. The corrected quote function validates every cold/hit/output unit price, cache-count bound and decision-charge bound as an exact nonnegative integer (bool, float, string, None and negative values are not valid arithmetic inputs). Two-element tuple shape and range checks precede arithmetic. A valid zero quote remains accepted. No receipt model change.
+
+Additional native Python 3.12 normal/-O verification: original 30,000 bounded worlds and all outcomes unchanged, FP/FN/wrong-result 0; now 11 literal controls and 22 malformed quotes rejected both at bound and preview comparison, 5/5 mutants killed. The fifth mutation bypasses only the output-price guard and accepts a known-invalid negative output price, so the negative control detects that exact semantic defect without a crash. Existing receipt verifier rerun normal/-O: 23,667 worlds each and 5/5 mutants unchanged. These results concern only synthetic quote validation, not any real pricing or routing authority.
