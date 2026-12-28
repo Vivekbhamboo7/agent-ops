@@ -36,20 +36,32 @@ def identity_guard(source_dir: Path):
         "179-model_request.rs": "1d180594d22f275af798c0e698cdbe50c355d864",
         "180-model_request.rs": "1d180594d22f275af798c0e698cdbe50c355d864",
     }
+
     def blob_id(b):
         return hashlib.sha1(
             b"blob " + str(len(b)).encode() + b"\0" + b, usedforsecurity=False
         ).hexdigest()
 
-    payloads = {}
-    for name, sha in expected.items():
-        path = source_dir / name
-        require(path.is_file() and not path.is_symlink(), name + " not a regular source file")
+    def read_verified(path, sha):
+        require(path.is_file() and not path.is_symlink(), "not a regular source file")
         with path.open("rb") as stream:
             b = stream.read(65537)
-        require(len(b) <= 65536 and blob_id(b) == sha, name + " blob mismatch")
-        require(blob_id(b + b"\0") != sha, name + " altered blob admitted")
-        payloads[name] = b
+        require(len(b) <= 65536 and blob_id(b) == sha, "blob mismatch")
+        return b
+
+    payloads = {}
+    with tempfile.TemporaryDirectory(prefix="codex0180-source-controls-") as temp:
+        for name, sha in expected.items():
+            b = read_verified(source_dir / name, sha)
+            altered = Path(temp) / name
+            altered.write_bytes(b + b"\0")
+            try:
+                read_verified(altered, sha)
+            except RuntimeError as error:
+                require(str(error) == "blob mismatch", "unrelated altered-source refusal")
+            else:
+                raise RuntimeError(name + " altered blob admitted")
+            payloads[name] = b
     old = payloads["179-exec_events.rs"].decode("utf8")
     new = payloads["180-exec_events.rs"].decode("utf8")
 
@@ -163,13 +175,21 @@ RESOURCE_CASES = (
     ID,
     {**ID, "codex.session.id": "synthetic-other"},
     {"gen_ai.response.model": "synthetic-other", "deployment.team.name": "AUDIT_PRIVATE_CANARY"},
+    {"gen_ai.provider.name": "deepseek"},
 )
 
 
 def resource_counts(subject):
     fp = fn = worlds = 0
-    for complete, extra in product((False, True), RESOURCE_CASES):
-        span = {"attributes": attrs({**COUNTS, **(ID if complete else {})})}
+    shapes = (
+        ID,
+        {},
+        {k: v for k, v in ID.items() if k != "gen_ai.response.model"},
+        {k: v for k, v in ID.items() if k != "gen_ai.provider.name"},
+    )
+    for identity, extra in product(shapes, RESOURCE_CASES):
+        complete = identity == ID
+        span = {"attributes": attrs({**COUNTS, **identity})}
         payload = {
             "resourceSpans": [
                 {"resource": {"attributes": attrs(extra)}, "scopeSpans": [{"spans": [span]}]}
@@ -190,6 +210,21 @@ def resource_counts(subject):
                     result["observations"][0].key
                     == ("synthetic-session", "synthetic-turn", "synthetic-attempt"),
                     "wrong identity",
+                )
+                observation = result["observations"][0]
+                require(
+                    (observation.model_provider, observation.model)
+                    == ("openai", "synthetic-model"),
+                    "wrong model/provider",
+                )
+                require(
+                    (
+                        observation.cached_input_tokens,
+                        observation.cache_write_input_tokens,
+                        observation.reasoning_output_tokens,
+                    )
+                    == (2, 1, 3),
+                    "wrong breakdown",
                 )
             require("AUDIT_PRIVATE_CANARY" not in repr(result), "resource leak")
         except ValueError:
@@ -280,7 +315,7 @@ def main():
         identity_guard(args.official_source_dir)
     for label, got, want in [
         ("actual diagnostic parser", probe_counts(probe), (20, 0, 0)),
-        ("actual OTLP resource boundary", resource_counts(otlp), (10, 0, 0)),
+        ("actual OTLP resource boundary", resource_counts(otlp), (24, 0, 0)),
         ("actual hook projection", callback_counts(), (12, 0, 0)),
     ]:
         require(got == want, (label, got, want))
@@ -309,11 +344,25 @@ def main():
         bad = resource_counts(rm)[1:] != (0, 0)
     except RuntimeError as error:
         require(
-            str(error) in {"wrong identity", "wrong usage"}, "unrelated resource mutation failure"
+            str(error) in {"wrong identity", "wrong usage", "wrong model/provider"},
+            "unrelated resource mutation failure",
         )
         bad = True
     require(bad, "resource mutant survived")
-    print("PASS 2 actual source mutants detected; no provider/CLI/real data")
+    mm = mutant(
+        otlp,
+        "model = _field(own, MODEL_ATTRIBUTES)",
+        "model = _field(own, MODEL_ATTRIBUTES)\n"
+        "            model = _attributes(resource.get('resource', {}).get('attributes', []))"
+        "[0].get('gen_ai.response.model', model)",
+    )
+    try:
+        bad = resource_counts(mm)[1:] != (0, 0)
+    except RuntimeError as error:
+        require(str(error) == "wrong model/provider", "unrelated metadata mutation failure")
+        bad = True
+    require(bad, "model override mutant survived")
+    print("PASS 3 actual source mutants detected; no provider/CLI/real data")
 
 
 if __name__ == "__main__":

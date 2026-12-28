@@ -139,21 +139,25 @@ cover 20 worlds (four progress/no-progress event frames × five terminal
 cases), including duplicate summaries and missing/failed/interrupted
 results. Some noisy frames are negative synthetic artifacts, not claims
 that the upstream producer emits them. Actual OTLP reconciliation covers
-ten worlds (complete/incomplete span identity × five resource variants);
-resource-only metadata must never supply attempt identity or provider.
+24 worlds (complete, empty, missing-model and missing-provider span identity
+× six resource variants, including conflicting model/provider);
+resource-only metadata must never supply attempt identity or provider. Every
+admitted witness must exactly match session/turn/attempt, model/provider and
+all five token counts.
 Actual normalized callback covers 12 worlds (request present/missing ×
 attempt one/two/missing × usage present/null) in a disposable project and
 CODEX_HOME. FP/FN is 0/0 on each bounded oracle. A valid diagnostic summary
 is not accepted as an attributed usage event. Checks include synthetic
-privacy markers and two actual source mutants (misclassification of progress
-and loss of resource/span boundary), both detected. This is source-contract
+privacy markers and three actual source mutants (misclassification of progress, loss of
+resource/span boundary, and conflicting resource model overriding a valid
+span model), all detected. This is source-contract
 and bounded implementation evidence, not a universal proof.
 
 Exact Agent Ops main `3881e4dda8e16dbbb170b177ffebbab5d755b4e4`, native Windows
 CPython 3.12.0, existing dependency environment:
 
-- Source guard with exact 8 official blobs and 8 altered-byte controls: PASS.
-- Supplemental 42 worlds, FP/FN 0/0 in all three bounded domains, 2/2 mutants:
+- Source guard with exact 8 official blobs and 8 actual bounded-verifier altered-byte refusals: PASS.
+- Supplemental 56 worlds, FP/FN 0/0 in all three bounded domains, 3/3 mutants:
   PASS, with and without explicit source guard; `-O` refuses (exit 1).
 - Prior JSONL ledger replay: 392 comparisons and 6 fault controls PASS.
 - Exact existing OTLP/callback/probe tests: 60 passed + 2 subtests (synthetic
