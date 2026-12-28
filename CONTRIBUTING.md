@@ -117,23 +117,59 @@ line.
 > `DATABASE_URL` unset, `npm test` skips its database tests. If you ran
 > it that way, report the database tests as **skipped / not run**, never
 > as full acceptance. Step 4 is the intended way to exercise PostgreSQL,
-> against a dedicated local `_test` database.
+> against a disposable local `_test` database.
 
 ### 4. Database integration and end-to-end checks (synthetic, test-only)
 
 Only use a dedicated local database whose name ends in `_test`. The
 end-to-end run resets that database, so never point it at valued,
 production, or cloud data. The values below are the README's local
-test-only values, not credentials to reuse anywhere else:
+test-only values, not credentials to reuse anywhere else.
+
+Do not start `deploy/compose.yaml` under its default project name for
+this check: that reuses the fixed loopback port `127.0.0.1:55432` and
+the shared `agentops_test` volume, so it can collide with another
+checkout or reset a database another run is using. Instead, start it
+under a unique Compose project name — which namespaces its container,
+network, and volume — with a temporary override that replaces the
+fixed port with an ephemeral loopback port Docker picks because it is
+free. The `!override` tag (Docker Compose 2.24 or newer) is required:
+without it, Compose merges the port lists and still binds `55432`.
 
 ```powershell
-docker compose -f deploy/compose.yaml up -d --wait
-$env:ENVIRONMENT = 'test'
-$env:DATABASE_URL = 'postgresql://agentops:local-test-only@127.0.0.1:55432/agentops_test'
-npm run db:migrate:local
-npm test
-npm run test:e2e
+$project = "agentops-test-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$override = Join-Path ([IO.Path]::GetTempPath()) "$project.compose.yaml"
+@'
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1::5432"
+'@ | Set-Content -LiteralPath $override -Encoding utf8
+try {
+    docker compose -p $project -f deploy/compose.yaml -f $override up -d --wait
+    $published = docker compose -p $project -f deploy/compose.yaml -f $override port postgres 5432
+    if ($published -notmatch '^127\.0\.0\.1:(\d+)$') {
+        throw "Unexpected published address: $published"
+    }
+    $env:ENVIRONMENT = 'test'
+    $env:DATABASE_URL = "postgresql://agentops:local-test-only@127.0.0.1:$($Matches[1])/agentops_test"
+    npm run db:migrate:local
+    npm test
+    npm run test:e2e
+} finally {
+    docker compose -p $project -f deploy/compose.yaml -f $override down -v --remove-orphans
+    Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $override -ErrorAction SilentlyContinue
+}
 ```
+
+The `finally` block always tears the stack down and, with `-v`, deletes
+the volume belonging to that unique project, so no test data is left
+behind. Only ever run that teardown against the `$project` value this
+snippet created — never substitute the default project name. On POSIX
+shells, apply the same three ingredients: a unique `-p` project name,
+the same `!override` ephemeral-loopback-port file, and a `trap` that
+runs `down -v --remove-orphans` and removes the override file.
 
 With `ENVIRONMENT=test` and that `DATABASE_URL` set, `npm test` includes
 the PostgreSQL database tests instead of skipping them. `npm run test:e2e`
