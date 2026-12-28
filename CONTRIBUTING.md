@@ -94,18 +94,30 @@ This covers Python capture, the SQLite outbox, and fixture/contract checks
 without PostgreSQL. It does not prove delivery into PostgreSQL or report
 aggregation.
 
-### 3. TypeScript unit and fixture checks (database may be skipped)
+### 3. TypeScript unit and fixture checks (database-free)
+
+For a database-free run, make sure `DATABASE_URL` is **unset** before
+running `npm test`. If `DATABASE_URL` is already set in your shell (for
+example, left over from step 4 or another project) together with
+`ENVIRONMENT=test`, `npm test` will exercise PostgreSQL at that URL
+instead of skipping its database tests — so unset it first, and never
+leave it pointing at a valued, production, or cloud database.
 
 ```powershell
 npm ci
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
 npm test
 npm run build
 ```
 
-> **A skipped database check is not a passed database check.** `npm test`
-> skips its database tests when `DATABASE_URL`/`ENVIRONMENT` are absent.
-> If you ran it that way, report the database tests as **skipped / not
-> run**, never as full acceptance. Only step 4 exercises PostgreSQL.
+On POSIX shells, use `unset DATABASE_URL` instead of the `Remove-Item`
+line.
+
+> **A skipped database check is not a passed database check.** With
+> `DATABASE_URL` unset, `npm test` skips its database tests. If you ran
+> it that way, report the database tests as **skipped / not run**, never
+> as full acceptance. Step 4 is the intended way to exercise PostgreSQL,
+> against a dedicated local `_test` database.
 
 ### 4. Database integration and end-to-end checks (synthetic, test-only)
 
