@@ -195,6 +195,26 @@ def synthetic(target, precision, val, role, lineage, url, excerpt, mode="synthet
     )
 
 
+def documentary_key(row):
+    return (
+        *scope(row["scope"]),
+        row["milestone"],
+        row["precision"],
+        row["date"],
+        row["replacement"],
+    )
+
+
+def documentary_inventory(rows, expected, omit=None):
+    def project(key):
+        return tuple(value for index, value in enumerate(key) if index != omit)
+
+    if type(rows) is not list or len(rows) != len(expected):
+        return False
+    keys = [project(documentary_key(row)) for row in rows]
+    return sorted(keys, key=repr) == sorted((project(key) for key in expected), key=repr)
+
+
 def main():
     if not __debug__:
         raise SystemExit("v3 verification requires assertions enabled")
@@ -288,30 +308,218 @@ def main():
                     if classify(ordered, target, "shutdown", "2026-12-28", m) != exp:
                         mutants[m] += 1
     rows = json.loads((ROOT / "observations.json").read_text(encoding="utf-8"))
-    # Literal expected documentary outcome by exact provider/product/milestone.
+    # Independently transcribed literal documentary expectations; not derived
+    # from observation fields, their hashes, or the classifier. The dates
+    # and replacement labels are reviewed projections, not authenticated sources.
     expected = {
-        ("kernel", "5.10.y", "eol"): "effective",
-        ("kernel", "5.15.y", "eol"): "effective",
-        ("canonical", "5.15", "support_end"): "month_only",
-        ("debian", "11-bullseye", "support_end"): "effective",
-        ("nodejs", "22.x", "maintenance"): "effective",
-        ("nodejs", "22.x", "eol"): "scheduled",
-        ("aws", "nodejs22.x", "deprecation"): "scheduled",
-        ("aws", "nodejs22.x", "create_block"): "scheduled",
-        ("aws", "nodejs22.x", "update_block"): "scheduled",
-        ("google", "gemini-2.5-pro", "route"): "effective",
-        ("google", "gemini-2.5-pro", "picker_removal"): "date_unknown",
-        ("google", "gemini-4-argon", "route"): "effective",
-        ("google", "gemini-4-argon", "access_block"): "date_unknown",
-        ("google", "gemini-3.1-flash-tts-preview", "shutdown"): "lower_bound_only",
+        (
+            "kernel",
+            "5.10.y",
+            "upstream",
+            "stable",
+            "all",
+            "eol",
+            "exact",
+            "2026-12-01",
+            None,
+        ): "effective",
+        (
+            "kernel",
+            "5.15.y",
+            "upstream",
+            "stable",
+            "all",
+            "eol",
+            "exact",
+            "2026-12-01",
+            None,
+        ): "effective",
+        (
+            "canonical",
+            "5.15",
+            "downstream",
+            "ubuntu-22.04-ga",
+            "standard",
+            "support_end",
+            "month",
+            "2027-05",
+            None,
+        ): "month_only",
+        (
+            "debian",
+            "11-bullseye",
+            "downstream",
+            "debian-lts",
+            "standard",
+            "support_end",
+            "exact",
+            "2026-08-31",
+            None,
+        ): "effective",
+        (
+            "nodejs",
+            "22.x",
+            "upstream",
+            "release",
+            "all",
+            "maintenance",
+            "exact",
+            "2025-10-21",
+            None,
+        ): "effective",
+        (
+            "nodejs",
+            "22.x",
+            "upstream",
+            "release",
+            "all",
+            "eol",
+            "exact",
+            "2027-04-30",
+            None,
+        ): "scheduled",
+        (
+            "aws",
+            "nodejs22.x",
+            "managed",
+            "lambda-al2023",
+            "published-runtime-table",
+            "deprecation",
+            "exact",
+            "2027-05-30",
+            None,
+        ): "scheduled",
+        (
+            "aws",
+            "nodejs22.x",
+            "managed",
+            "lambda-al2023",
+            "published-runtime-table",
+            "create_block",
+            "exact",
+            "2027-07-29",
+            None,
+        ): "scheduled",
+        (
+            "aws",
+            "nodejs22.x",
+            "managed",
+            "lambda-al2023",
+            "published-runtime-table",
+            "update_block",
+            "exact",
+            "2027-08-31",
+            None,
+        ): "scheduled",
+        (
+            "google",
+            "gemini-2.5-pro",
+            "api",
+            "gemini-developer-api",
+            "all",
+            "route",
+            "exact",
+            "2026-12-01",
+            "gemini-3.8-flash",
+        ): "effective",
+        (
+            "google",
+            "gemini-2.5-pro",
+            "picker",
+            "ai-studio",
+            "all",
+            "picker_removal",
+            "unknown",
+            None,
+            None,
+        ): "date_unknown",
+        (
+            "google",
+            "gemini-4-argon",
+            "api",
+            "gemini-developer-api",
+            "existing",
+            "route",
+            "exact",
+            "2026-12-15",
+            "gemini-4-carbon",
+        ): "effective",
+        (
+            "google",
+            "gemini-4-argon",
+            "api",
+            "gemini-developer-api",
+            "new",
+            "access_block",
+            "unknown",
+            None,
+            None,
+        ): "date_unknown",
+        (
+            "google",
+            "gemini-3.1-flash-tts-preview",
+            "api",
+            "gemini-developer-api",
+            "all",
+            "shutdown",
+            "earliest",
+            "2027-01-30",
+            None,
+        ): "lower_bound_only",
     }
+    require(documentary_inventory(rows, expected), "full documentary inventory")
+    require(documentary_inventory(list(reversed(rows)), expected), "reverse inventory")
+    # Each control changes exactly one literal field, recomputes the record
+    # digest, and is structurally admissible. Neither integrity nor parse
+    # failure can explain the expected inventory rejection. Distinct
+    # dates deliberately stay in the same temporal phase.
+    changes = [
+        ("provider", 0, 0, "other-provider"),
+        ("product", 0, 1, "5.10.z"),
+        ("layer", 0, 2, "downstream"),
+        ("channel", 9, 3, "vertex-ai"),
+        ("cohort", 11, 4, "new"),
+        ("milestone", 0, 5, "maintenance"),
+        ("precision", 13, 6, "exact"),
+        ("date", 9, 7, "2026-12-02"),
+        ("replacement", 11, 8, "gemini-other"),
+    ]
+    identity_mutants = {}
+    identity_negative = 0
+    for label, index, field, alternate in changes:
+        changed = dict(rows[index])
+        if field < 5:
+            changed["scope"] = list(changed["scope"])
+            changed["scope"][field] = alternate
+        else:
+            changed[("milestone", "precision", "date", "replacement")[field - 5]] = alternate
+        changed = bind(changed)
+        verify(changed, DAY("2026-12-28"))
+        require(
+            sum(
+                a != b
+                for a, b in zip(documentary_key(rows[index]), documentary_key(changed), strict=True)
+            )
+            == 1,
+            "one changed literal field",
+        )
+        altered = list(rows)
+        altered[index] = changed
+        identity_mutants[label] = 0
+        for ordered in (altered, list(reversed(altered))):
+            require(not documentary_inventory(ordered, expected), f"reject altered {label}")
+            identity_negative += 1
+            # Deliberately omit exactly the challenged column. The
+            # weakened inventory must accept, demonstrating non-vacuity.
+            require(documentary_inventory(ordered, expected, omit=field), f"detect omitted {label}")
+            identity_mutants[label] += 1
+    for altered in (rows[:-1], rows[:-1] + [rows[0]]):
+        for ordered in (altered, list(reversed(altered))):
+            require(not documentary_inventory(ordered, expected), "missing or duplicate identity")
+            identity_negative += 1
     known = []
-    seen = set()
-    require(type(rows) is list and len(rows) == len(expected), "documentary inventory")
     for r in rows:
-        key = (*r["scope"][:2], r["milestone"])
-        require(key in expected and key not in seen, "documentary identity")
-        seen.add(key)
+        key = documentary_key(r)
         result = classify(rows, r["scope"], r["milestone"], "2026-12-28")
         require(
             result == (expected[key], "documentary_only"),
@@ -321,6 +529,9 @@ def main():
             {
                 "scope": r["scope"],
                 "milestone": r["milestone"],
+                "precision": r["precision"],
+                "date": r["date"],
+                "replacement": r["replacement"],
                 "state": result[0],
                 "basis": result[1],
             }
@@ -338,6 +549,9 @@ def main():
                 "fn_or_other_mismatch": fn,
                 "modeled_mutants": mutants,
                 "documentary_observations": known,
+                "documentary_identity_positive": 2,
+                "documentary_identity_negative": identity_negative,
+                "documentary_identity_modeled_mutants": identity_mutants,
                 "source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "projection_sha256": hashlib.sha256(
                     (ROOT / "observations.json").read_bytes()
